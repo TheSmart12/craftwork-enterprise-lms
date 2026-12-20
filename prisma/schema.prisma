@@ -1,0 +1,333 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  MANAGER
+  STANDARD_USER
+  READ_ONLY
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+  DELETED
+}
+
+enum OAuthProvider {
+  GOOGLE
+  GITHUB
+}
+
+enum TokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+  EMAIL_CHANGE
+}
+
+enum SubmissionStatus {
+  DRAFT
+  IN_REVIEW
+  SHIPPED
+}
+
+model Organization {
+  id                  String         @id @default(cuid())
+  name                String
+  slug                String         @unique
+  ssoProvider         String?
+  mfaRequiredForAdmins Boolean       @default(true)
+  mfaRequiredForAll   Boolean        @default(false)
+  sessionIdleMinutes  Int            @default(30)
+  sessionAbsoluteHrs  Int            @default(12)
+  scimEnabled         Boolean        @default(false)
+  users               User[]
+  paths               LearningPath[]
+  auditLogs           AuditLog[]
+  createdAt           DateTime       @default(now())
+}
+
+model User {
+  id                String               @id @default(cuid())
+  orgId             String
+  org               Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  email             String               @unique
+  emailVerifiedAt   DateTime?
+  pendingEmail      String?
+  name              String
+  department        String               @default("Engineering")
+  role              Role                 @default(STANDARD_USER)
+  status            AccountStatus        @default(ACTIVE)
+  passwordHash      String?
+  passwordUpdatedAt DateTime?
+  mfaEnabled        Boolean              @default(false)
+  failedLoginCount  Int                  @default(0)
+  lockedUntil       DateTime?
+  deletedAt         DateTime?
+  oauthAccounts     OAuthAccount[]
+  sessions          Session[]
+  tokens            VerificationToken[]
+  totp              MfaTotp?
+  recoveryCodes     MfaRecoveryCode[]
+  passkeys          Passkey[]
+  enrollments       Enrollment[]
+  progress          LessonProgress[]
+  submissions       ExerciseSubmission[]
+  feedbacks         MentorFeedback[]
+  posts             CohortPost[]
+  auditLogs         AuditLog[]           @relation("ActorAuditLogs")
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([orgId, department])
+  @@index([orgId, status])
+}
+
+model OAuthAccount {
+  id                String        @id @default(cuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          OAuthProvider
+  providerAccountId String
+  providerEmail     String?
+  accessTokenEnc    String?
+  refreshTokenEnc   String?
+  scope             String?
+  tokenExpiresAt    DateTime?
+  createdAt         DateTime      @default(now())
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model OAuthState {
+  id              String        @id @default(cuid())
+  stateHash       String        @unique
+  pkceVerifierEnc String
+  nonceHash       String?
+  provider        OAuthProvider
+  redirectTo      String        @default("/")
+  linkingUserId   String?
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  createdAt       DateTime      @default(now())
+
+  @@index([expiresAt])
+}
+
+model Session {
+  id                String    @id @default(cuid())
+  tokenHash         String    @unique
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orgId             String
+  ipAddress         String?
+  userAgent         String?
+  mfaVerifiedAt     DateTime?
+  reauthenticatedAt DateTime?
+  idleExpiresAt     DateTime
+  absoluteExpiresAt DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+  @@index([orgId])
+}
+
+model VerificationToken {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        TokenType
+  tokenHash   String    @unique
+  targetEmail String?
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, type])
+}
+
+model MfaTotp {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  secretEnc  String
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, usedAt])
+}
+
+model Passkey {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialId String    @unique
+  publicKeyB64 String
+  counter      Int       @default(0)
+  deviceName   String    @default("Security Key")
+  transports   String?
+  backedUp     Boolean   @default(false)
+  lastUsedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model RateLimitBucket {
+  key         String   @id
+  count       Int      @default(1)
+  windowStart DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id           String       @id @default(cuid())
+  orgId        String
+  org          Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actorId      String?
+  actor        User?        @relation("ActorAuditLogs", fields: [actorId], references: [id], onDelete: SetNull)
+  eventType    String
+  outcome      String
+  ipAddress    String?
+  userAgent    String?
+  requestId    String
+  metadataJson Json
+  prevHash     String
+  entryHash    String
+  createdAt    DateTime     @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([eventType])
+}
+
+model LearningPath {
+  id          String       @id @default(cuid())
+  slug        String       @unique
+  numberLabel String
+  department  String
+  title       String
+  description String
+  metaLabel   String
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  lessons     Lesson[]
+  enrollments Enrollment[]
+  createdAt   DateTime     @default(now())
+
+  @@index([orgId, department])
+}
+
+model Lesson {
+  id             String               @id @default(cuid())
+  pathId         String
+  path           LearningPath         @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  orderIndex     Int
+  title          String
+  subtitle       String
+  durationLabel  String
+  exercisePrompt String
+  progress       LessonProgress[]
+  submissions    ExerciseSubmission[]
+  feedbacks      MentorFeedback[]
+
+  @@unique([pathId, orderIndex])
+}
+
+model Enrollment {
+  id          String       @id @default(cuid())
+  userId      String
+  pathId      String
+  progressPct Int          @default(0)
+  completedAt DateTime?
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  path        LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  createdAt   DateTime     @default(now())
+
+  @@unique([userId, pathId])
+}
+
+model LessonProgress {
+  id        String   @id @default(cuid())
+  userId    String
+  lessonId  String
+  completed Boolean  @default(false)
+  notes     String   @default("")
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+}
+
+model ExerciseSubmission {
+  id          String           @id @default(cuid())
+  userId      String
+  lessonId    String
+  payloadJson Json
+  status      SubmissionStatus @default(IN_REVIEW)
+  createdAt   DateTime         @default(now())
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson      Lesson           @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+}
+
+model MentorFeedback {
+  id        String   @id @default(cuid())
+  lessonId  String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}
+
+model CohortPost {
+  id        String   @id @default(cuid())
+  userId    String
+  pathTitle String
+  summary   String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+
+model SkillAssessment {
+  id              String   @id @default(cuid())
+  userId          String
+  orgId           String
+  recommendedSlug String
+  scoresJson      Json
+  createdAt       DateTime @default(now())
+
+  @@index([orgId, userId])
+}
+
+model Certificate {
+  id           String   @id @default(cuid())
+  credentialId String   @unique
+  userId       String
+  orgId        String
+  pathTitle    String
+  issuedAt     DateTime @default(now())
+
+  @@index([orgId, userId])
+}
